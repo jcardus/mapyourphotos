@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Map Your Photos</title>
+    <link rel="preconnect" href="https://unpkg.com" />
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <link rel="stylesheet" href="./styles.css?v=20260612-12" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="map-stage" aria-label="Photo route map">
+        <div id="map"></div>
+        <article class="cinema-photo" id="cinemaPhoto" hidden>
+          <img id="cinemaImage" alt="" />
+          <video id="cinemaVideo" muted playsinline hidden></video>
+          <div>
+            <strong id="cinemaName">Photo</strong>
+            <span id="cinemaDate">--</span>
+          </div>
+        </article>
+      </section>
+
+      <aside class="control-panel" aria-label="Photo map controls">
+        <label class="drop-zone" id="dropZone">
+          <input
+            id="photoInput"
+            type="file"
+            accept="image/*,video/*,.heic,.heif,.mov,.mp4,image/heic,image/heif,video/quicktime,video/mp4"
+            multiple
+          />
+          <span class="drop-icon" aria-hidden="true">+</span>
+          <span class="drop-title">Add photos or videos</span>
+          <span class="drop-meta">iPhone HEIC/JPG/MOV/MP4 with location enabled</span>
+        </label>
+
+        <div class="controls-row">
+          <button class="icon-button" id="playButton" type="button" aria-label="Play animation" title="Play">
+            <span id="playIcon">▶</span>
+          </button>
+          <button class="icon-button" id="resetButton" type="button" aria-label="Reset animation" title="Reset">
+            ↺
+          </button>
+          <button class="icon-button" id="audioButton" type="button" aria-label="Mute audio" title="Mute audio">
+            <span id="audioIcon">♪</span>
+          </button>
+          <label class="speed-control" for="speedRange">
+            <span>Speed</span>
+            <input id="speedRange" type="range" min="0.5" max="3" step="0.25" value="1" />
+          </label>
+        </div>
+
+        <button class="link-button" id="shareLinkButton" type="button" disabled>
+          Generate map link
+        </button>
+
+        <div class="progress-wrap" aria-label="Animation progress">
+          <input id="timelineRange" type="range" min="0" max="0" step="1" value="0" />
+          <div class="time-readout">
+            <span id="currentTime">--</span>
+            <span id="totalTime">--</span>
+          </div>
+        </div>
+
+        <article class="photo-card" id="activePhoto" hidden>
+          <img id="activeImage" alt="" />
+          <video id="activeVideo" muted playsinline controls hidden></video>
+          <div>
+            <h1 id="activeName">Photo</h1>
+            <p id="activeDate">--</p>
+            <p id="activeLocation">--</p>
+          </div>
+        </article>
+
+        <div class="status-box" id="statusBox">
+          <strong>Ready</strong>
+          <span>Choose photos to build a time-sorted route.</span>
+        </div>
+
+        <ol class="photo-list" id="photoList" aria-label="Photos in route"></ol>
+      </aside>
+    </main>
+
+    <template id="photoListItemTemplate">
+      <li>
+        <button type="button">
+          <img alt="" />
+          <span>
+            <strong></strong>
+            <small></small>
+          </span>
+        </button>
+      </li>
+    </template>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    ></script>
+    <script src="https://unpkg.com/exifr/dist/full.umd.js"></script>
+    <script src="https://unpkg.com/heic2any/dist/heic2any.min.js"></script>
+    <script src="./app.js?v=20260612-12"></script>
+  </body>
+</html>

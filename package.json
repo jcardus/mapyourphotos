@@ -1,0 +1,13 @@
+{
+  "name": "map-your-photos",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "mkdir -p public && cp index.html styles.css app.js _headers public/",
+    "deploy": "npm run build && WRANGLER_LOG_PATH=.wrangler/logs wrangler deploy",
+    "preview": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.100.0"
+  }
+}
