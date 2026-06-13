@@ -5,10 +5,18 @@ const map = L.map("map", {
 }).setView(initialCenter, 6);
 
 L.control.zoom({ position: "bottomleft" }).addTo(map);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+const baseLayer = L.tileLayer("https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}", {
   maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  subdomains: ["mt0", "mt1", "mt2", "mt3"],
+  attribution: "&copy; Google",
 }).addTo(map);
+let mapTilesLoaded = false;
+baseLayer.on("load", () => {
+  mapTilesLoaded = true;
+});
+baseLayer.on("loading", () => {
+  mapTilesLoaded = false;
+});
 
 const elements = {
   activeDate: document.querySelector("#activeDate"),
@@ -26,6 +34,9 @@ const elements = {
   cinemaVideo: document.querySelector("#cinemaVideo"),
   currentTime: document.querySelector("#currentTime"),
   dropZone: document.querySelector("#dropZone"),
+  eventLog: document.querySelector("#eventLog"),
+  mapLoader: document.querySelector("#mapLoader"),
+  mapPlayButton: document.querySelector("#mapPlayButton"),
   photoCount: document.querySelector("#photoCount"),
   photoInput: document.querySelector("#photoInput"),
   photoList: document.querySelector("#photoList"),
@@ -53,8 +64,11 @@ let isPlaying = false;
 let animationFrame = null;
 let lastFrameAt = 0;
 let playbackPosition = 0;
+let playbackPhase = "media";
+let phaseElapsed = 0;
 let audioEnabled = true;
 let isMapOnlyMode = false;
+const travelDurationSeconds = 1.5;
 
 const formatDate = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -63,6 +77,7 @@ const formatDate = new Intl.DateTimeFormat(undefined, {
 
 const exifReader = globalThis.exifr;
 updateAudioButton();
+logEvent("App ready", "Waiting for media upload or shared route.");
 
 elements.photoInput.addEventListener("change", (event) => {
   handleFiles([...event.target.files]);
@@ -89,10 +104,15 @@ elements.playButton.addEventListener("click", () => {
 });
 
 elements.audioButton.addEventListener("click", () => {
-  audioEnabled = !audioEnabled;
-  updateAudioButton();
-  elements.cinemaVideo.muted = !audioEnabled;
-  elements.activeVideo.muted = !audioEnabled;
+  setAudioEnabled(!audioEnabled);
+});
+
+elements.mapPlayButton.addEventListener("click", () => {
+  setAudioEnabled(true);
+  elements.mapPlayButton.hidden = true;
+  document.body.classList.add("has-started-shared-playback");
+  logEvent("Shared playback started", "User clicked play.");
+  playAnimation();
 });
 
 elements.resetButton.addEventListener("click", () => {
@@ -113,8 +133,10 @@ loadSharedRoute();
 
 async function handleFiles(files) {
   if (!files.length) return;
+  logEvent("Upload started", `${files.length} files selected.`);
   if (!exifReader?.parse) {
     setStatus("Metadata unavailable", "The EXIF parser did not load. Check the network connection.");
+    logEvent("Metadata parser missing", "exifr did not load.");
     return;
   }
 
@@ -133,12 +155,15 @@ async function handleFiles(files) {
   photos = validPhotos;
   activeIndex = 0;
   playbackPosition = 0;
+  playbackPhase = "media";
+  phaseElapsed = 0;
   elements.shareLinkButton.disabled = photos.length < 2;
 
   renderRoute();
 
   if (!photos.length) {
     setStatus("No mapped photos", summarizeRejectedPhotos(rejectedPhotos));
+    logEvent("No mapped media", summarizeRejectedPhotos(rejectedPhotos));
     renderRejectedList();
     return;
   }
@@ -147,10 +172,12 @@ async function handleFiles(files) {
   const swappedSuffix = swappedCount ? ` ${swappedCount} coordinate pairs were auto-corrected.` : "";
   const suffix = skipped ? ` ${skipped} skipped: ${summarizeRejectedPhotos(rejectedPhotos)}` : "";
   setStatus("Route ready", `${photos.length} photos mapped.${swappedSuffix}${suffix}`);
+  logEvent("Route ready", `${photos.length} mapped, ${skipped} skipped.`);
 }
 
 async function readPhoto(file) {
   try {
+    logEvent("Reading metadata", file.name);
     const metadata = await readMetadata(file);
     const videoMetadata = isVideoFile(file) ? await readVideoMetadata(file) : {};
     const gpsMetadata =
@@ -177,10 +204,12 @@ async function readPhoto(file) {
     );
 
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      logEvent("Skipped missing GPS", file.name);
       return { file, reason: "missing GPS" };
     }
 
     if (!capturedAt) {
+      logEvent("Skipped missing date", file.name);
       return { file, reason: "missing date" };
     }
 
@@ -204,6 +233,7 @@ async function readPhoto(file) {
     };
   } catch (error) {
     console.warn(`Could not read metadata for ${file.name}`, error);
+    logEvent("Metadata read failed", file.name);
     const extension = file.name.split(".").pop()?.toLowerCase();
     const reason = ["heic", "heif"].includes(extension)
       ? "unreadable HEIC metadata"
@@ -291,6 +321,7 @@ function renderRoute() {
     return;
   }
 
+  logEvent("Rendering route", `${photos.length} points.`);
   const points = photos.map((photo) => [photo.lat, photo.lng]);
   routeLine = L.polyline(points, {
     color: "#6b7280",
@@ -407,14 +438,21 @@ function setPlaybackPosition(position) {
 }
 
 function playAnimation() {
-  if (photos.length < 2) return;
+  if (photos.length < 2) {
+    logEvent("Playback skipped", "Need at least two route points.");
+    return;
+  }
 
   if (playbackPosition >= photos.length) {
     setPlaybackPosition(0);
   }
 
   isPlaying = true;
+  playbackPhase = playbackPosition % 1 === 0 ? "media" : "travel";
+  phaseElapsed = 0;
+  logEvent("Animation started", `${photos.length} points.`);
   document.body.classList.add("is-playing-video");
+  elements.cinemaPhoto.classList.remove("is-kept-visible");
   elements.cinemaPhoto.hidden = false;
   updateAudioButton();
   if (elements.playIcon) elements.playIcon.textContent = "Ⅱ";
@@ -423,10 +461,14 @@ function playAnimation() {
   animationFrame = requestAnimationFrame(tick);
 }
 
-function pauseAnimation() {
+function pauseAnimation(options = {}) {
   isPlaying = false;
+  if (animationFrame) logEvent("Animation paused", `Position ${playbackPosition.toFixed(2)}.`);
   document.body.classList.remove("is-playing-video");
-  if (elements.cinemaPhoto) elements.cinemaPhoto.hidden = true;
+  if (elements.cinemaPhoto) {
+    elements.cinemaPhoto.classList.toggle("is-kept-visible", Boolean(options.keepCard));
+    if (!options.keepCard) elements.cinemaPhoto.hidden = true;
+  }
   if (elements.cinemaVideo) elements.cinemaVideo.pause();
   if (elements.playIcon) elements.playIcon.textContent = "▶";
   if (animationFrame) {
@@ -440,17 +482,39 @@ function tick(now) {
 
   const speed = Number(elements.speedRange.value);
   const elapsed = (now - lastFrameAt) / 1000;
-  const itemDuration = getItemDuration(getActiveIndex(playbackPosition)) / speed;
   lastFrameAt = now;
 
-  const nextPosition = playbackPosition + elapsed / itemDuration;
-  if (nextPosition >= photos.length) {
-    setPlaybackPosition(photos.length);
-    pauseAnimation();
-    return;
+  if (playbackPhase === "media") {
+    const mediaIndex = getActiveIndex(playbackPosition);
+    phaseElapsed += elapsed;
+    setPlaybackPosition(mediaIndex);
+
+    if (phaseElapsed >= getItemDuration(mediaIndex) / speed) {
+      if (mediaIndex >= photos.length - 1) {
+        setPlaybackPosition(photos.length);
+        pauseAnimation({ keepCard: true });
+        logEvent("Animation finished", "Reached the end of the route.");
+        return;
+      }
+
+      playbackPhase = "travel";
+      phaseElapsed = 0;
+      setPlaybackPosition(mediaIndex);
+    }
+  } else {
+    const fromIndex = getActiveIndex(playbackPosition);
+    phaseElapsed += elapsed;
+    const travelProgress = clamp(phaseElapsed / (travelDurationSeconds / speed), 0, 1);
+
+    if (travelProgress >= 1) {
+      playbackPhase = "media";
+      phaseElapsed = 0;
+      setPlaybackPosition(fromIndex + 1);
+    } else {
+      setPlaybackPosition(fromIndex + travelProgress);
+    }
   }
 
-  setPlaybackPosition(nextPosition);
   animationFrame = requestAnimationFrame(tick);
 }
 
@@ -465,13 +529,18 @@ function updatePhotoDetails(photo, currentPoint) {
 
 function updateCinemaPhoto(photo) {
   if (!photo.objectUrl) {
-    elements.cinemaPhoto.hidden = true;
+    elements.cinemaPhoto.hidden = false;
+    elements.cinemaImage.hidden = true;
+    elements.cinemaVideo.hidden = true;
+    elements.cinemaVideo.pause();
+    elements.cinemaName.textContent = photo.address;
+    elements.cinemaDate.textContent = formatDate.format(photo.capturedAt);
     return;
   }
 
   elements.cinemaPhoto.hidden = false;
   renderMedia(elements.cinemaImage, elements.cinemaVideo, photo, {
-    autoplay: isPlaying,
+    autoplay: isPlaying && playbackPhase === "media",
     muted: !audioEnabled,
   });
   elements.cinemaName.textContent = photo.address;
@@ -502,6 +571,7 @@ function renderMedia(imageElement, videoElement, photo, options = {}) {
     if (options.autoplay) {
       videoElement.play().catch(() => {});
     } else {
+      videoElement.pause();
       videoElement.currentTime = Math.min(videoElement.currentTime || 0.1, videoElement.duration || 0.1);
     }
     return;
@@ -516,10 +586,19 @@ function renderMedia(imageElement, videoElement, photo, options = {}) {
 }
 
 function updateAudioButton() {
+  if (!elements.audioIcon || !elements.audioButton) return;
+
   elements.audioIcon.textContent = audioEnabled ? "♪" : "×";
   elements.audioButton.setAttribute("aria-label", audioEnabled ? "Mute audio" : "Unmute audio");
   elements.audioButton.title = audioEnabled ? "Mute audio" : "Unmute audio";
   elements.audioButton.classList.toggle("is-muted", !audioEnabled);
+}
+
+function setAudioEnabled(enabled) {
+  audioEnabled = enabled;
+  updateAudioButton();
+  elements.cinemaVideo.muted = !audioEnabled;
+  elements.activeVideo.muted = !audioEnabled;
 }
 
 function renderListMedia(imageElement, photo) {
@@ -578,7 +657,7 @@ function getProgressPoints(position) {
 }
 
 function getCinemaZoom() {
-  return Math.max(map.getZoom(), photos.length > 1 ? 13 : 11);
+  return Math.max(map.getZoom(), photos.length > 1 ? 14 : 11);
 }
 
 function easeInOutCubic(value) {
@@ -607,11 +686,13 @@ function updateStats() {
 async function copyMapOnlyLink() {
   if (photos.length < 2) return;
 
+  logEvent("Generating link", "Saving route and media locally.");
   const link = await createMapOnlyLink();
   await navigator.clipboard.writeText(link).catch(() => {
     window.prompt("Copy this map-only link", link);
   });
   setStatus("Link copied", "This browser can replay the map with photos and videos.");
+  logEvent("Link copied", "Map-only playback link is ready.");
 }
 
 async function createMapOnlyLink() {
@@ -628,6 +709,7 @@ async function createMapOnlyLink() {
   }));
   await saveSharedRoute(shareId, route).catch((error) => {
     console.warn("Could not save media for shared route", error);
+    logEvent("Share media save failed", "Using route fallback in link.");
   });
   const encodedRoute = encodeRoute(route);
   const url = new URL(window.location.href);
@@ -642,12 +724,22 @@ async function loadSharedRoute() {
   const routeParam = params.get("route");
   if (!shareParam && !routeParam) return;
 
+  logEvent("Shared route detected", shareParam ? `Share ${shareParam}` : "Route-only link.");
   const storedRoute = shareParam ? await loadStoredRoute(shareParam) : null;
   const route = storedRoute || decodeRoute(routeParam);
-  if (!route?.length) return;
+  if (!route?.length) {
+    logEvent("Shared route failed", "No route points found.");
+    return;
+  }
 
   isMapOnlyMode = true;
+  setAudioEnabled(false);
+  elements.mapLoader.hidden = false;
+  elements.mapPlayButton.hidden = true;
   document.body.classList.add("map-only-mode");
+  requestAnimationFrame(() => {
+    map.invalidateSize();
+  });
   photos = await Promise.all(
     route
       .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
@@ -668,9 +760,35 @@ async function loadSharedRoute() {
   );
 
   renderRoute();
-  setTimeout(() => {
-    playAnimation();
-  }, 600);
+  logEvent("Waiting for map", "Tiles must load before showing play.");
+  await waitForMapTiles();
+  logEvent("Map ready", "Waiting for user to start playback.");
+  elements.mapLoader.hidden = true;
+  elements.mapPlayButton.hidden = false;
+}
+
+function waitForMapTiles(timeoutMs = 3500) {
+  if (mapTilesLoaded && document.querySelectorAll(".leaflet-tile-loaded").length > 0) {
+    logEvent("Map tiles already loaded", `${document.querySelectorAll(".leaflet-tile-loaded").length} tiles.`);
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      baseLayer.off("load", finish);
+      baseLayer.off("tileload", finish);
+      clearTimeout(timeout);
+      logEvent("Map tile wait ended", `${document.querySelectorAll(".leaflet-tile-loaded").length} tiles loaded.`);
+      resolve();
+    };
+    const timeout = setTimeout(finish, timeoutMs);
+
+    baseLayer.once("load", finish);
+    baseLayer.once("tileload", finish);
+  });
 }
 
 function saveSharedRoute(shareId, route) {
@@ -854,6 +972,28 @@ function clearMapLayers() {
 function setStatus(title, message) {
   elements.statusBox.querySelector("strong").textContent = title;
   elements.statusBox.querySelector("span").textContent = message;
+}
+
+function logEvent(title, detail = "") {
+  const timestamp = new Date().toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const message = detail ? `${title}: ${detail}` : title;
+  console.info(`[MapYourPhotos ${timestamp}] ${message}`);
+
+  if (!elements.eventLog) return;
+
+  const item = document.createElement("li");
+  item.innerHTML = `<time></time><span></span>`;
+  item.querySelector("time").textContent = timestamp;
+  item.querySelector("span").textContent = message;
+  elements.eventLog.prepend(item);
+
+  while (elements.eventLog.children.length > 24) {
+    elements.eventLog.lastElementChild.remove();
+  }
 }
 
 function summarizeRejectedPhotos(items) {
