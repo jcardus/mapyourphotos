@@ -9,7 +9,7 @@
       rel="stylesheet"
       href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     />
-    <link rel="stylesheet" href="./styles.css?v=20260613-7" />
+    <link rel="stylesheet" href="./styles.css?v=20260613-8" />
   </head>
   <body>
     <main class="app-shell">
@@ -23,7 +23,7 @@
             <span id="cinemaDate">--</span>
           </div>
         </article>
-        <button class="map-play-button" id="mapPlayButton" type="button" hidden>
+        <button class="map-play-button" id="mapPlayButton" type="button" aria-label="Play route" hidden>
           <span>▶</span>
           Play route
         </button>
@@ -63,7 +63,7 @@
         </div>
 
         <button class="link-button" id="shareLinkButton" type="button" disabled>
-          Generate map link
+          <span id="shareLinkButtonLabel">Generate map link</span>
         </button>
 
         <div class="progress-wrap" aria-label="Animation progress">
@@ -115,6 +115,6 @@
     ></script>
     <script src="https://unpkg.com/exifr/dist/full.umd.js"></script>
     <script src="https://unpkg.com/heic2any/dist/heic2any.min.js"></script>
-    <script src="./app.js?v=20260613-4"></script>
+    <script src="./app.js?v=20260613-5"></script>
   </body>
 </html>

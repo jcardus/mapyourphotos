@@ -46,6 +46,7 @@ const elements = {
   routeDistance: document.querySelector("#routeDistance"),
   routeSpan: document.querySelector("#routeSpan"),
   shareLinkButton: document.querySelector("#shareLinkButton"),
+  shareLinkButtonLabel: document.querySelector("#shareLinkButtonLabel"),
   speedRange: document.querySelector("#speedRange"),
   statusBox: document.querySelector("#statusBox"),
   timelineRange: document.querySelector("#timelineRange"),
@@ -684,29 +685,52 @@ function updateStats() {
 }
 
 async function copyMapOnlyLink() {
-  if (photos.length < 2) return;
+  if (photos.length < 2 || elements.shareLinkButton.classList.contains("is-loading")) return;
 
-  logEvent("Generating link", "Saving route and media locally.");
-  const link = await createMapOnlyLink();
-  await navigator.clipboard.writeText(link).catch(() => {
-    window.prompt("Copy this map-only link", link);
-  });
-  setStatus("Link copied", "This browser can replay the map with photos and videos.");
-  logEvent("Link copied", "Map-only playback link is ready.");
+  setShareButtonLoading(true);
+  try {
+    logEvent("Generating link", "Uploading route and media.");
+    const { link, isCloudShare } = await createMapOnlyLink();
+    await navigator.clipboard.writeText(link).catch(() => {
+      window.prompt("Copy this map-only link", link);
+    });
+    setStatus(
+      "Link copied",
+      isCloudShare
+        ? "Anyone with the link can replay the map with photos and videos."
+        : "This browser can replay the map with photos and videos.",
+    );
+    logEvent("Link copied", isCloudShare ? "Cloud playback link is ready." : "Local playback link is ready.");
+  } finally {
+    setShareButtonLoading(false);
+  }
+}
+
+function setShareButtonLoading(isLoading) {
+  elements.shareLinkButton.classList.toggle("is-loading", isLoading);
+  elements.shareLinkButton.disabled = isLoading || photos.length < 2;
+  if (elements.shareLinkButtonLabel) {
+    elements.shareLinkButtonLabel.textContent = isLoading ? "Uploading media" : "Generate map link";
+  }
 }
 
 async function createMapOnlyLink() {
+  const route = createShareRouteData();
+  const cloudShareId = await uploadCloudShare(route).catch((error) => {
+    console.warn("Could not upload share", error);
+    logEvent("Cloud upload unavailable", "Using local browser fallback.");
+    return "";
+  });
+
+  if (cloudShareId) {
+    const encodedRoute = encodeRoute(route);
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = `share=${cloudShareId}&route=${encodedRoute}`;
+    return { isCloudShare: true, link: url.toString() };
+  }
+
   const shareId = crypto.randomUUID();
-  const route = photos.map((photo, index) => ({
-    a: photo.address,
-    d: photo.capturedAt.toISOString(),
-    m: photo.mediaType,
-    n: photo.name,
-    t: Math.round(getItemDuration(photos.indexOf(photo)) * 10) / 10,
-    x: Number(photo.lat.toFixed(6)),
-    y: Number(photo.lng.toFixed(6)),
-    z: index,
-  }));
   await saveSharedRoute(shareId, route).catch((error) => {
     console.warn("Could not save media for shared route", error);
     logEvent("Share media save failed", "Using route fallback in link.");
@@ -715,7 +739,20 @@ async function createMapOnlyLink() {
   const url = new URL(window.location.href);
   url.search = "";
   url.hash = `share=${shareId}&route=${encodedRoute}`;
-  return url.toString();
+  return { isCloudShare: false, link: url.toString() };
+}
+
+function createShareRouteData() {
+  return photos.map((photo, index) => ({
+    a: photo.address,
+    d: photo.capturedAt.toISOString(),
+    m: photo.mediaType,
+    n: photo.name,
+    t: Math.round(getItemDuration(index) * 10) / 10,
+    x: Number(photo.lat.toFixed(6)),
+    y: Number(photo.lng.toFixed(6)),
+    z: index,
+  }));
 }
 
 async function loadSharedRoute() {
@@ -725,8 +762,9 @@ async function loadSharedRoute() {
   if (!shareParam && !routeParam) return;
 
   logEvent("Shared route detected", shareParam ? `Share ${shareParam}` : "Route-only link.");
-  const storedRoute = shareParam ? await loadStoredRoute(shareParam) : null;
-  const route = storedRoute || decodeRoute(routeParam);
+  const cloudShare = shareParam ? await loadCloudShare(shareParam).catch(() => null) : null;
+  const storedRoute = shareParam && !cloudShare ? await loadStoredRoute(shareParam) : null;
+  const route = cloudShare?.route || storedRoute || decodeRoute(routeParam);
   if (!route?.length) {
     logEvent("Shared route failed", "No route points found.");
     return;
@@ -744,7 +782,11 @@ async function loadSharedRoute() {
     route
       .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
       .map(async (point, index) => {
-        const objectUrl = shareParam ? await loadSharedMediaUrl(shareParam, point.z ?? index) : "";
+        const objectUrl = cloudShare
+          ? getCloudMediaUrl(shareParam, point.z ?? index)
+          : shareParam
+            ? await loadSharedMediaUrl(shareParam, point.z ?? index)
+            : "";
         return {
           address: point.a || formatFallbackAddress(point.x, point.y),
           capturedAt: new Date(point.d || Date.now()),
@@ -789,6 +831,41 @@ function waitForMapTiles(timeoutMs = 3500) {
     baseLayer.once("load", finish);
     baseLayer.once("tileload", finish);
   });
+}
+
+async function uploadCloudShare(route) {
+  const formData = new FormData();
+  formData.append("route", JSON.stringify(route));
+  photos.forEach((photo, index) => {
+    if (photo.file) {
+      formData.append(`media-${index}`, photo.file, photo.name);
+    }
+  });
+
+  const response = await fetch("/api/shares", {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Share upload failed with ${response.status}`);
+  }
+
+  const result = await response.json();
+  return result.id || "";
+}
+
+async function loadCloudShare(shareId) {
+  const response = await fetch(`/api/shares/${encodeURIComponent(shareId)}`);
+  if (!response.ok) {
+    throw new Error(`Share load failed with ${response.status}`);
+  }
+
+  return response.json();
+}
+
+function getCloudMediaUrl(shareId, index) {
+  return `/api/shares/${encodeURIComponent(shareId)}/media/${encodeURIComponent(index)}`;
 }
 
 function saveSharedRoute(shareId, route) {

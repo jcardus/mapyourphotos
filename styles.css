@@ -311,19 +311,17 @@ input[type="range"] {
   z-index: 700;
   display: grid;
   place-items: center;
-  gap: 10px;
-  min-width: 190px;
-  min-height: 132px;
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  border-radius: 8px;
-  background: rgba(255, 253, 250, 0.92);
-  box-shadow: 0 24px 70px rgba(32, 33, 36, 0.34);
-  color: var(--ink);
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: transparent;
   cursor: pointer;
-  font-weight: 800;
-  padding: 22px 28px;
+  font-size: 0;
+  padding: 0;
   transform: translate(-50%, -50%);
-  backdrop-filter: blur(12px);
 }
 
 .map-play-button[hidden],
@@ -334,12 +332,15 @@ input[type="range"] {
 .map-play-button span {
   display: grid;
   place-items: center;
-  width: 58px;
-  height: 58px;
+  width: 76px;
+  height: 76px;
   border-radius: 50%;
   background: var(--gold);
+  box-shadow:
+    0 0 0 10px rgba(255, 255, 255, 0.72),
+    0 24px 70px rgba(32, 33, 36, 0.36);
   color: white;
-  font-size: 1.65rem;
+  font-size: 2rem;
   line-height: 1;
 }
 
